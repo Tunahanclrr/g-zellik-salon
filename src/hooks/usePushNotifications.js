@@ -25,10 +25,17 @@ export function usePushSubscription() {
       const { data: { user } } = await supabase.auth.getUser();
       if (!user) return null;
 
+      // A database row alone does not mean this browser can receive pushes.
+      // Browser data may have been cleared while the server row remained.
+      const registration = await navigator.serviceWorker.ready;
+      const browserSubscription = await registration.pushManager.getSubscription();
+      if (!browserSubscription) return null;
+
       const { data, error } = await supabase
         .from('push_subscriptions')
         .select('*')
         .eq('user_id', user.id)
+        .eq('endpoint', browserSubscription.endpoint)
         .limit(1)
         .maybeSingle();
       if (error) throw error;

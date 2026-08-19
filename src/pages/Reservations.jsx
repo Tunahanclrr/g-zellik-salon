@@ -3,7 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import { Plus, CalendarDays, List, ChevronLeft, ChevronRight } from 'lucide-react';
 import { format, addDays, startOfWeek, endOfWeek, startOfDay, endOfDay } from 'date-fns';
 import { tr } from 'date-fns/locale';
-import { useReservations } from '../hooks/useReservations';
+import { useReservation, useReservations } from '../hooks/useReservations';
 import { useStaff } from '../hooks/useStaff';
 import { TableSkeleton } from '../components/ui/LoadingSkeleton';
 import EmptyState from '../components/ui/EmptyState';
@@ -39,11 +39,12 @@ export default function Reservations() {
     staffId: staffFilter || undefined,
     status: statusFilter || undefined,
   });
+  const { data: highlightedReservation } = useReservation(highlightId);
 
   // Handle highlight from URL
   useEffect(() => {
     if (highlightId) {
-      const res = reservations.find((r) => r.id === highlightId);
+      const res = highlightedReservation || reservations.find((r) => r.id === highlightId);
       if (res) {
         setSelectedReservation(res);
         setShowDetailModal(true);
@@ -53,7 +54,7 @@ export default function Reservations() {
         setSearchParams(params, { replace: true });
       }
     }
-  }, [highlightId, reservations]);
+  }, [highlightId, highlightedReservation, reservations, searchParams, setSearchParams]);
 
   const weekDays = Array.from({ length: 7 }, (_, i) => addDays(weekStart, i));
 

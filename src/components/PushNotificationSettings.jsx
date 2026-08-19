@@ -57,7 +57,7 @@ export default function PushNotificationSettings() {
     setTesting(true);
     try {
       // Use the same sender as production notifications.
-      const { error } = await supabase.functions.invoke('rapid-function', {
+      const { data, error } = await supabase.functions.invoke('rapid-function', {
         body: {
           title: 'Test Bildirimi',
           body: 'Bu bir test bildirimidir. Bildirim sistemi çalışıyor! 🎉',
@@ -65,6 +65,11 @@ export default function PushNotificationSettings() {
         },
       });
       if (error) throw error;
+      if (!data || data.sent < 1) {
+        throw new Error(
+          data?.message || 'Test bildirimi hiçbir cihaza gönderilemedi. Bildirim aboneliğini yenileyin ve Edge Function loglarını kontrol edin.'
+        );
+      }
       toast.success('Test bildirimi gönderildi!');
     } catch (error) {
       toast.error(getErrorMessage(error));

@@ -1,6 +1,6 @@
 /* Service Worker for Güzellik Salonu PWA */
 
-const CACHE_NAME = 'salon-pwa-v1';
+const CACHE_NAME = 'salon-pwa-v2';
 const STATIC_ASSETS = [
   '/',
   '/manifest.json',
@@ -83,6 +83,8 @@ self.addEventListener('push', (event) => {
     icon: '/icons/icon-192.svg',
     badge: '/icons/icon-192.svg',
     vibrate: [200, 100, 200],
+    tag: data.tag || `salon-notification-${data.notificationId || Date.now()}`,
+    renotify: true,
     data: {
       url: data.url || '/',
       notificationId: data.notificationId || null,
@@ -114,11 +116,11 @@ self.addEventListener('notificationclick', (event) => {
   if (event.action === 'close') return;
 
   event.waitUntil(
-    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(async (clientList) => {
       for (const client of clientList) {
         if ('focus' in client) {
           // Navigate the existing client to the URL
-          client.navigate(url);
+          await client.navigate(url);
           // Notify the client to mark notification as read
           if (notificationId) {
             client.postMessage({ type: 'NOTIFICATION_READ', notificationId });

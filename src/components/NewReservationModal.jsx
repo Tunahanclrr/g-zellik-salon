@@ -123,6 +123,7 @@ export default function NewReservationModal({ isOpen, onClose }) {
 
   const totalDuration = selectedServices.reduce((sum, s) => sum + s.duration_minutes, 0);
   const totalPrice = selectedServices.reduce((sum, s) => sum + s.price, 0);
+  const bookingDurationMinutes = Math.max(totalDuration, 30);
 
   // Generate available time slots (09:00 - 20:00, 30 min intervals)
   const timeSlots = [];
@@ -134,12 +135,36 @@ export default function NewReservationModal({ isOpen, onClose }) {
 
   function isSlotBusy(slot) {
     const slotStart = new Date(`${date}T${slot}:00+03:00`);
+    const slotEnd = new Date(slotStart.getTime() + bookingDurationMinutes * 60 * 1000);
     return availability.some((res) => {
       const resStart = new Date(res.start_at);
       const resEnd = new Date(res.end_at);
-      return slotStart >= resStart && slotStart < resEnd;
+      return slotStart < resEnd && slotEnd > resStart;
     });
   }
+
+  function isPastSlot(slot) {
+    return new Date(`${date}T${slot}:00+03:00`) <= new Date();
+  }
+
+  function isOutsideWorkingHours(slot) {
+    const slotStart = new Date(`${date}T${slot}:00+03:00`);
+    const slotEnd = new Date(slotStart.getTime() + bookingDurationMinutes * 60 * 1000);
+    const closingTime = new Date(`${date}T20:00:00+03:00`);
+    return slotEnd > closingTime;
+  }
+
+  function isSlotUnavailable(slot) {
+    return isPastSlot(slot) || isOutsideWorkingHours(slot) || isSlotBusy(slot);
+  }
+
+  // A service change can make a previously selected slot overlap another
+  // reservation. Never leave an invalid time selected in that case.
+  useEffect(() => {
+    if (time && isSlotUnavailable(time)) {
+      setTime('');
+    }
+  }, [time, date, availability, bookingDurationMinutes]);
 
   async function handleSubmit() {
     if (!selectedCustomer) {
@@ -363,21 +388,28 @@ export default function NewReservationModal({ isOpen, onClose }) {
               <div className="grid grid-cols-4 sm:grid-cols-6 gap-2">
                 {timeSlots.map((slot) => {
                   const busy = isSlotBusy(slot);
+                  const past = isPastSlot(slot);
+                  const outsideHours = isOutsideWorkingHours(slot);
+                  const unavailable = busy || past || outsideHours;
                   const selected = time === slot;
                   return (
                     <button
                       key={slot}
-                      disabled={busy}
+                      type="button"
+                      disabled={unavailable}
                       onClick={() => setTime(slot)}
+                      title={busy ? 'Bu zaman aralığında randevu var' : past ? 'Geçmiş saat' : outsideHours ? 'Hizmet kapanış saatini aşıyor' : undefined}
                       className={`py-2 rounded-lg text-sm font-medium transition-colors ${
                         selected
                           ? 'bg-pink-600 text-white'
-                          : busy
-                          ? 'bg-red-50 text-red-400 cursor-not-allowed'
+                          : busy || outsideHours
+                          ? 'bg-red-100 text-red-600 cursor-not-allowed'
+                          : past
+                          ? 'bg-gray-200 text-gray-400 cursor-not-allowed'
                           : 'bg-gray-100 text-gray-700 hover:bg-pink-50 hover:text-pink-700'
                       }`}
                     >
-                      {slot}
+                      {busy || outsideHours ? `${slot} Dolu` : slot}
                     </button>
                   );
                 })}
