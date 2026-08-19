@@ -66,8 +66,15 @@ export default function PushNotificationSettings() {
       });
       if (error) throw error;
       if (!data || data.sent < 1) {
+        if (data?.deleted > 0) {
+          throw new Error('Tarayıcıdaki push aboneliği artık geçersizdi ve silindi. Sayfayı yenileyip “Bildirimleri Aç” ile yeniden abone olun.');
+        }
+        if (data?.failed > 0) {
+          const detail = data.failureCodes?.join(', ') || 'bilinmeyen gönderim hatası';
+          throw new Error(`Push servisi bildirimi reddetti (${detail}). Edge Function’daki VAPID_PUBLIC_KEY ve VAPID_PRIVATE_KEY aynı anahtar çiftinden olmalı.`);
+        }
         throw new Error(
-          data?.message || 'Test bildirimi hiçbir cihaza gönderilemedi. Bildirim aboneliğini yenileyin ve Edge Function loglarını kontrol edin.'
+          data?.message || 'Aktif bir push aboneliği bulunamadı. “Bildirimleri Aç” ile cihazı yeniden abone edin.'
         );
       }
       toast.success('Test bildirimi gönderildi!');

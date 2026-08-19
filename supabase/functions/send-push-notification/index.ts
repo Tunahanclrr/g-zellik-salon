@@ -91,9 +91,15 @@ Deno.serve(async (req) => {
       notificationId: notificationId || null,
     });
 
+    // An endpoint must receive at most one copy even if a historical data
+    // issue created duplicate rows.
+    const uniqueSubscriptions = [...new Map(
+      subscriptions.map((subscription) => [subscription.endpoint, subscription])
+    ).values()];
+
     // Send push to all subscriptions
     const results = await Promise.allSettled(
-      subscriptions.map(async (sub) => {
+      uniqueSubscriptions.map(async (sub) => {
         const pushSubscription = {
           endpoint: sub.endpoint,
           keys: {
@@ -103,7 +109,10 @@ Deno.serve(async (req) => {
         };
 
         try {
-          await webpush.sendNotification(pushSubscription, payload);
+          await webpush.sendNotification(pushSubscription, payload, {
+            TTL: 60 * 60 * 24,
+            urgency: 'high',
+          });
           return { endpoint: sub.endpoint, status: 'sent' };
         } catch (err) {
           // If subscription is invalid/expired, delete it
@@ -111,17 +120,30 @@ Deno.serve(async (req) => {
             await supabase.from('push_subscriptions').delete().eq('id', sub.id);
             return { endpoint: sub.endpoint, status: 'deleted' };
           }
-          return { endpoint: sub.endpoint, status: 'failed', error: err.message };
+          console.error('Push delivery failed', {
+            statusCode: err.statusCode || null,
+            message: err.message || 'Unknown push error',
+          });
+          return {
+            endpoint: sub.endpoint,
+            status: 'failed',
+            statusCode: err.statusCode || null,
+          };
         }
       })
     );
 
     const sent = results.filter((r) => r.status === 'fulfilled' && r.value.status === 'sent').length;
     const deleted = results.filter((r) => r.status === 'fulfilled' && r.value.status === 'deleted').length;
-    const failed = results.filter((r) => r.status === 'rejected' || (r.status === 'fulfilled' && r.value.status === 'failed')).length;
+    const failedResults = results.filter((r) => r.status === 'rejected' || (r.status === 'fulfilled' && r.value.status === 'failed'));
+    const failed = failedResults.length;
+    const failureCodes = [...new Set(failedResults.map((result) => {
+      if (result.status === 'rejected') return 'internal_error';
+      return result.value.statusCode ? `push_${result.value.statusCode}` : 'push_error';
+    }))];
 
     return new Response(
-      JSON.stringify({ sent, deleted, failed, total: subscriptions.length }),
+        JSON.stringify({ sent, deleted, failed, failureCodes, total: uniqueSubscriptions.length }),
       {
         status: 200,
         headers: { ...corsHeaders, 'Content-Type': 'application/json' },
