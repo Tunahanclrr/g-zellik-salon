@@ -162,6 +162,17 @@ export default function NewReservationModal({ isOpen, onClose }) {
     setLoading(true);
     try {
       const startAt = new Date(`${date}T${time}:00+03:00`).toISOString();
+      const totalDurationMinutes = selectedServices.reduce(
+        (total, service) => total + Number(service.duration_minutes || 0),
+        0
+      );
+      const totalPrice = selectedServices.reduce(
+        (total, service) => total + Number(service.price || 0),
+        0
+      );
+      const endAt = new Date(
+        new Date(startAt).getTime() + Math.max(totalDurationMinutes, 1) * 60 * 1000
+      ).toISOString();
 
       // Determine which services use package sessions
       const packageSessionServiceIds = Object.keys(packageUsage);
@@ -174,6 +185,8 @@ export default function NewReservationModal({ isOpen, onClose }) {
           customer_id: selectedCustomer.id,
           staff_id: staffId,
           start_at: startAt,
+          end_at: endAt,
+          total_price: totalPrice,
           reservation_status: 'confirmed',
           source,
           notes: notes || null,
