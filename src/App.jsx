@@ -14,6 +14,8 @@ import Staff from './pages/Staff';
 import Services from './pages/Services';
 import Packages from './pages/Packages';
 import Payments from './pages/Payments';
+import Complaints from './pages/Complaints';
+import Notifications from './pages/Notifications';
 import Settings from './pages/Settings';
 
 const queryClient = new QueryClient({
@@ -120,6 +122,8 @@ function App() {
             <Route path="services" element={<Services />} />
             <Route path="packages" element={<Packages />} />
             <Route path="payments" element={<Payments />} />
+            <Route path="complaints" element={<Complaints />} />
+            <Route path="notifications" element={<Notifications />} />
             <Route path="settings" element={<Settings />} />
           </Route>
           <Route path="*" element={<Navigate to="/" replace />} />

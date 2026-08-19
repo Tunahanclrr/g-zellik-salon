@@ -6,9 +6,12 @@ import {
   Clock,
   CheckCircle2,
   CheckCheck,
+  BadgeCheck,
+  MessageSquareWarning,
   Trash2,
   Inbox,
   Loader2,
+  EyeOff,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useQueryClient } from '@tanstack/react-query';
@@ -21,12 +24,16 @@ const typeConfig = {
   reservation_cancelled: { icon: CalendarX, color: 'text-red-600', bg: 'bg-red-100', label: 'İptal Edildi' },
   reservation_time_changed: { icon: Clock, color: 'text-amber-600', bg: 'bg-amber-100', label: 'Saat Değişikliği' },
   reservation_completed: { icon: CheckCircle2, color: 'text-blue-600', bg: 'bg-blue-100', label: 'Tamamlandı' },
+  reservation_no_show: { icon: CalendarX, color: 'text-gray-500', bg: 'bg-gray-100', label: 'Gelmedi' },
+  reservation_updated: { icon: Clock, color: 'text-indigo-600', bg: 'bg-indigo-100', label: 'Güncellendi' },
+  reservation_confirmed: { icon: BadgeCheck, color: 'text-emerald-600', bg: 'bg-emerald-100', label: 'Onaylandı' },
+  complaint_created: { icon: MessageSquareWarning, color: 'text-rose-600', bg: 'bg-rose-100', label: 'Yeni Şikâyet' },
 };
 
 export default function Notifications() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const [filter, setFilter] = useState('all'); // all | unread
+  const [filter, setFilter] = useState('unread'); // 'all' | 'unread' - default 'unread' so read items disappear
   const [deleting, setDeleting] = useState(null);
 
   const { data: notifications = [], isLoading } = useNotifications(200);
@@ -42,6 +49,8 @@ export default function Notifications() {
     }
     if (notif.reservation_id) {
       navigate(`/reservations?highlight=${notif.reservation_id}`);
+    } else if (notif.complaint_id) {
+      navigate(`/complaints?highlight=${notif.complaint_id}`);
     }
   }
 
@@ -86,20 +95,25 @@ export default function Notifications() {
         <div className="flex items-center gap-2">
           <div className="flex bg-gray-100 rounded-lg p-1">
             <button
-              onClick={() => setFilter('all')}
-              className={`px-3 py-1.5 rounded-md text-sm font-medium transition-colors ${
-                filter === 'all' ? 'bg-white shadow-sm text-pink-600' : 'text-gray-600 hover:text-gray-900'
-              }`}
-            >
-              Tümü
-            </button>
-            <button
               onClick={() => setFilter('unread')}
               className={`px-3 py-1.5 rounded-md text-sm font-medium transition-colors ${
                 filter === 'unread' ? 'bg-white shadow-sm text-pink-600' : 'text-gray-600 hover:text-gray-900'
               }`}
             >
               Okunmamış
+              {unreadCount > 0 && (
+                <span className="ml-1.5 text-xs bg-pink-100 text-pink-700 px-1.5 py-0.5 rounded-full">
+                  {unreadCount}
+                </span>
+              )}
+            </button>
+            <button
+              onClick={() => setFilter('all')}
+              className={`px-3 py-1.5 rounded-md text-sm font-medium transition-colors ${
+                filter === 'all' ? 'bg-white shadow-sm text-pink-600' : 'text-gray-600 hover:text-gray-900'
+              }`}
+            >
+              Tümü
             </button>
           </div>
           {notifications.length > 0 && (
@@ -114,7 +128,7 @@ export default function Notifications() {
         </div>
       </div>
 
-      {unreadCount > 0 && (
+      {unreadCount > 0 && filter === 'unread' && (
         <div className="flex justify-end">
           <button
             onClick={() => markAllRead.mutate()}
@@ -134,12 +148,24 @@ export default function Notifications() {
         ) : filtered.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-20 text-center px-4">
             <div className="p-4 bg-gray-100 rounded-full mb-4">
-              <Inbox className="w-8 h-8 text-gray-400" />
+              {filter === 'unread' ? <EyeOff className="w-8 h-8 text-gray-400" /> : <Inbox className="w-8 h-8 text-gray-400" />}
             </div>
-            <p className="text-gray-500 font-medium">Bildirim bulunmuyor</p>
-            <p className="text-sm text-gray-400 mt-1">
-              {filter === 'unread' ? 'Okunmamış bildiriminiz yok.' : 'Yeni bildirimleriniz burada görünecek.'}
+            <p className="text-gray-500 font-medium">
+              {filter === 'unread' ? 'Okunmamış bildirim yok' : 'Bildirim bulunmuyor'}
             </p>
+            <p className="text-sm text-gray-400 mt-1">
+              {filter === 'unread'
+                ? 'Yeni randevu, değişiklik, iptal veya şikâyet geldiğinde bildirimler burada görünecek.'
+                : 'Yeni bildirimleriniz burada görünecek.'}
+            </p>
+            {filter === 'all' && notifications.length > 0 && (
+              <button
+                onClick={() => setFilter('unread')}
+                className="mt-4 text-sm text-pink-600 hover:text-pink-700 font-medium"
+              >
+                Okunmamışlara git
+              </button>
+            )}
           </div>
         ) : (
           <ul className="divide-y divide-gray-100">

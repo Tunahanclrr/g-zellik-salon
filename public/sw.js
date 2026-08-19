@@ -106,7 +106,8 @@ self.addEventListener('push', (event) => {
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
 
-  const url = event.notification.data?.url || '/';
+  const targetPath = event.notification.data?.url || '/';
+  const url = new URL(targetPath, self.location.origin).href;
   const notificationId = event.notification.data?.notificationId;
 
   // If "close" action, just close

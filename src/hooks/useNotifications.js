@@ -1,9 +1,24 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '../lib/supabaseClient';
 
+// Module-level counter to guarantee unique channel names across all hook instances
+// and across every effect re-run. This is critical because:
+// 1. Multiple components (NotificationBell, Dashboard, Notifications page) may
+//    mount at the same millisecond → Date.now() would collide.
+// 2. React StrictMode re-runs effects (mount → cleanup → mount) and
+//    supabase.removeChannel() is async, so the old channel may still exist
+//    in the client's internal channel list with the same name.
+let realtimeCounter = 0;
+
+function getUniqueChannelName(prefix) {
+  realtimeCounter += 1;
+  return `${prefix}-${Date.now()}-${realtimeCounter}`;
+}
+
 export function useNotifications(limit = 50) {
   const queryClient = useQueryClient();
+  const channelRef = useRef(null);
 
   const query = useQuery({
     queryKey: ['notifications', limit],
@@ -20,8 +35,22 @@ export function useNotifications(limit = 50) {
 
   // Realtime subscription for live updates
   useEffect(() => {
-    const channel = supabase
-      .channel('notifications-realtime-list')
+    let channel = null;
+    let active = true;
+
+    // Clean up any existing channel immediately (fire-and-forget async removal)
+    if (channelRef.current) {
+      supabase.removeChannel(channelRef.current);
+      channelRef.current = null;
+    }
+
+    // Use a brand-new unique channel name on every effect run.
+    // This avoids the race condition where removeChannel() is still pending
+    // and supabase.channel(sameName) returns the old subscribed channel.
+    const channelName = getUniqueChannelName('notifications-realtime-list');
+
+    channel = supabase
+      .channel(channelName)
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'notifications' },
@@ -32,8 +61,19 @@ export function useNotifications(limit = 50) {
       )
       .subscribe();
 
+    channelRef.current = channel;
+
     return () => {
-      supabase.removeChannel(channel);
+      active = false;
+      if (channelRef.current) {
+        supabase.removeChannel(channelRef.current);
+        channelRef.current = null;
+      }
+      // Also remove local variable in case cleanup runs after re-setup
+      if (channel) {
+        supabase.removeChannel(channel);
+        channel = null;
+      }
     };
   }, [queryClient, limit]);
 
@@ -42,6 +82,7 @@ export function useNotifications(limit = 50) {
 
 export function useUnreadCount() {
   const queryClient = useQueryClient();
+  const channelRef = useRef(null);
 
   const query = useQuery({
     queryKey: ['unreadNotifications'],
@@ -58,8 +99,17 @@ export function useUnreadCount() {
 
   // Realtime subscription for unread count
   useEffect(() => {
-    const channel = supabase
-      .channel('unread-notifications-realtime')
+    let channel = null;
+
+    if (channelRef.current) {
+      supabase.removeChannel(channelRef.current);
+      channelRef.current = null;
+    }
+
+    const channelName = getUniqueChannelName('unread-notifications-realtime');
+
+    channel = supabase
+      .channel(channelName)
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'notifications' },
@@ -69,8 +119,17 @@ export function useUnreadCount() {
       )
       .subscribe();
 
+    channelRef.current = channel;
+
     return () => {
-      supabase.removeChannel(channel);
+      if (channelRef.current) {
+        supabase.removeChannel(channelRef.current);
+        channelRef.current = null;
+      }
+      if (channel) {
+        supabase.removeChannel(channel);
+        channel = null;
+      }
     };
   }, [queryClient]);
 

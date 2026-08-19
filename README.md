@@ -52,25 +52,29 @@ Supabase Dashboard → Edge Functions → Secrets bölümüne ekleyin:
 
 ### 3. Database Migration'ı Çalıştır
 
-`supabase/migrations/20260818_pwa_push_notifications.sql` dosyasını Supabase SQL Editor'da çalıştırın. Bu migration:
+Sırasıyla `supabase/migrations/20260818_pwa_push_notifications.sql`,
+`supabase/migrations/20260819_appointment_notifications.sql` ve
+`supabase/migrations/20260819_complaint_and_complete_push_notifications.sql`
+dosyalarını Supabase SQL Editor'da çalıştırın. Bu migration'lar:
 
 - `push_subscriptions` tablosunu oluşturur
 - RLS politikalarını ekler
 - `notifications` tablosuna INSERT olduğunda edge function'ı çağıran trigger ekler
-- `reservations` tablosuna INSERT/UPDATE olduğunda otomatik bildirim oluşturan trigger ekler
+- Randevu oluşturma, iptal ve tüm güncellemelerde otomatik bildirim oluşturan trigger ekler
+- Yeni şikâyet kaydında otomatik bildirim oluşturan trigger ekler
 
 ### 4. Edge Function'ı Deploy Et
 
 ```bash
-supabase functions deploy send-push-notification
+supabase functions deploy rapid-function
 ```
 
-### 5. Database App Settings
+### 5. Vault Anahtarı
 
-Supabase Dashboard → Settings → Database → App Settings bölümüne ekleyin:
-
-- `app.settings.edge_function_url` = `https://xpbfrlgbxcxqeavadxty.supabase.co`
-- `app.settings.service_role_key` = (Service Role Key'iniz)
+Supabase Dashboard → Project Settings → Vault bölümünde `push_function_api_key`
+adlı bir secret oluşturun. Değer olarak Project Settings → API Keys içindeki
+**Secret key** değerini girin. Bu değer yalnızca veritabanı tetikleyicisinin
+`rapid-function` Edge Function'ını güvenli biçimde çağırması için kullanılır.
 
 ### 6. Bildirimleri Aç
 
@@ -80,9 +84,9 @@ Uygulamada **Ayarlar → Bildirimler** bölümünden bildirimleri açın. Taray�
 
 1. Kullanıcı **Ayarlar → Bildirimler**'den bildirimleri açar
 2. Tarayıcı push subscription oluşturur ve `push_subscriptions` tablosuna kaydedilir
-3. Yeni randevu oluşturulduğunda veya güncellendiğinde:
+3. Yeni randevu oluşturulduğunda, iptal/güncelleme yapıldığında veya yeni şikâyet kaydı geldiğinde:
    - `reservations` trigger'ı `notifications` tablosuna kayıt ekler
-   - `notifications` trigger'ı `send-push-notification` edge function'ını çağırır
+   - `notifications` trigger'ı `rapid-function` edge function'ını çağırır
    - Edge function tüm abonelere push bildirimi gönderir
 4. Uygulama kapalı olsa bile tarayıcı bildirimi gösterir
 5. Bildirime tıklanınca uygulama açılır ve ilgili randevuya gider

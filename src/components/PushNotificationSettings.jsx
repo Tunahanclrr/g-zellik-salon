@@ -14,8 +14,10 @@ export default function PushNotificationSettings() {
     loadingSubscription,
     subscribe,
     unsubscribe,
+    reset,
     isSubscribing,
     isUnsubscribing,
+    isResetting,
   } = usePushSubscription();
 
   const [testing, setTesting] = useState(false);
@@ -41,21 +43,10 @@ export default function PushNotificationSettings() {
   }
 
   async function handleRetry() {
-    // Clear stale service worker and push subscription, then retry
     setError(null);
     try {
-      if ('serviceWorker' in navigator) {
-        const regs = await navigator.serviceWorker.getRegistrations();
-        for (const reg of regs) {
-          await reg.unregister();
-        }
-        // Clear cached
-        if (window.caches) {
-          const keys = await window.caches.keys();
-          await Promise.all(keys.map((k) => window.caches.delete(k)));
-        }
-      }
-      toast.success('Önbellek temizlendi. Tekrar deneyin!');
+      await reset();
+      toast.success('Eski abonelik tamamen temizlendi. Sayfa yenileniyor...');
       window.location.reload();
     } catch (err) {
       toast.error('Önbellek temizlenemedi. Lütfen tarayıcı ayarlarından site verilerini temizleyin.');
@@ -65,8 +56,8 @@ export default function PushNotificationSettings() {
   async function handleTest() {
     setTesting(true);
     try {
-      // Send a test push via the edge function
-      const { error } = await supabase.functions.invoke('smooth-responder', {
+      // Use the same sender as production notifications.
+      const { error } = await supabase.functions.invoke('rapid-function', {
         body: {
           title: 'Test Bildirimi',
           body: 'Bu bir test bildirimidir. Bildirim sistemi çalışıyor! 🎉',
@@ -131,8 +122,8 @@ export default function PushNotificationSettings() {
               </p>
               <p className="text-xs text-gray-500 mt-1">
                 {isEnabled
-                  ? 'Yeni randevu, iptal ve güncelleme bildirimlerini uygulama kapalıyken bile alacaksınız.'
-                  : 'Bildirimleri açtığınızda, yeni randevu ve güncellemeler hakkında anında bilgilendirileceksiniz.'}
+                  ? 'Yeni randevu, iptal, güncelleme ve şikâyet bildirimlerini uygulama kapalıyken bile alacaksınız.'
+                  : 'Bildirimleri açtığınızda randevu ve şikâyet olayları hakkında anında bilgilendirileceksiniz.'}
               </p>
             </div>
           </div>
@@ -180,10 +171,11 @@ export default function PushNotificationSettings() {
               <p className="text-xs text-red-600 mt-1 mb-3">{error}</p>
               <button
                 onClick={handleRetry}
+                disabled={isResetting}
                 className="flex items-center gap-2 px-3 py-1.5 bg-red-100 text-red-700 rounded-lg text-xs font-medium hover:bg-red-200 transition-colors"
               >
-                <RefreshCw className="w-3.5 h-3.5" />
-                Eski aboneliği temizle ve yeniden dene
+                <RefreshCw className={`w-3.5 h-3.5 ${isResetting ? 'animate-spin' : ''}`} />
+                {isResetting ? 'Temizleniyor...' : 'Eski aboneliği temizle ve yeniden dene'}
               </button>
             </div>
           )}

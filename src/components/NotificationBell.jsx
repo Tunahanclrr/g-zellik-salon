@@ -1,9 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
-import { Bell, CheckCheck, CalendarPlus, CalendarX, Clock, CheckCircle2, ArrowRight } from 'lucide-react';
+import { Bell, CheckCheck, CalendarPlus, CalendarX, Clock, CheckCircle2, BadgeCheck, ArrowRight, MessageSquareWarning } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
-import toast from 'react-hot-toast';
-import { useQueryClient } from '@tanstack/react-query';
-import { supabase } from '../lib/supabaseClient';
 import { useNotifications, useUnreadCount, useMarkNotificationRead, useMarkAllNotificationsRead } from '../hooks/useNotifications';
 import { formatDateTime } from '../utils/format';
 
@@ -12,13 +9,16 @@ const typeConfig = {
   reservation_cancelled: { icon: CalendarX, color: 'text-red-600', bg: 'bg-red-100' },
   reservation_time_changed: { icon: Clock, color: 'text-amber-600', bg: 'bg-amber-100' },
   reservation_completed: { icon: CheckCircle2, color: 'text-blue-600', bg: 'bg-blue-100' },
+  reservation_no_show: { icon: CalendarX, color: 'text-gray-500', bg: 'bg-gray-100' },
+  reservation_updated: { icon: Clock, color: 'text-indigo-600', bg: 'bg-indigo-100' },
+  reservation_confirmed: { icon: BadgeCheck, color: 'text-emerald-600', bg: 'bg-emerald-100' },
+  complaint_created: { icon: MessageSquareWarning, color: 'text-rose-600', bg: 'bg-rose-100' },
 };
 
 export default function NotificationBell() {
   const [isOpen, setIsOpen] = useState(false);
   const dropdownRef = useRef(null);
   const navigate = useNavigate();
-  const queryClient = useQueryClient();
 
   const { data: notifications = [] } = useNotifications(50);
   const { data: unreadCount = 0 } = useUnreadCount();
@@ -36,57 +36,14 @@ export default function NotificationBell() {
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
-  // Realtime subscription
-  useEffect(() => {
-    const channel = supabase
-      .channel('notifications-realtime')
-      .on(
-        'postgres_changes',
-        { event: 'INSERT', schema: 'public', table: 'notifications' },
-        (payload) => {
-          const notif = payload.new;
-          queryClient.invalidateQueries({ queryKey: ['notifications'] });
-          queryClient.invalidateQueries({ queryKey: ['unreadNotifications'] });
-
-          // Show toast
-          const config = typeConfig[notif.type] || typeConfig.reservation_created;
-          toast.custom((t) => (
-            <div
-              onClick={() => {
-                toast.dismiss(t.id);
-                handleNotificationClick(notif);
-              }}
-              className={`${t.visible ? 'animate-enter' : 'animate-leave'} max-w-md w-full bg-white shadow-lg rounded-lg pointer-events-auto flex ring-1 ring-black ring-opacity-5`}
-            >
-              <div className="flex-1 w-0 p-4">
-                <div className="flex items-start">
-                  <div className={`flex-shrink-0 p-1.5 rounded-full ${config.bg}`}>
-                    <config.icon className={`h-5 w-5 ${config.color}`} />
-                  </div>
-                  <div className="ml-3 w-0 flex-1">
-                    <p className="text-sm font-medium text-gray-900">
-                      {notif.customer_name || 'Müşteri'}
-                    </p>
-                    <p className="mt-1 text-sm text-gray-500">{notif.message}</p>
-                  </div>
-                </div>
-              </div>
-            </div>
-          ), { duration: 5000 });
-        }
-      )
-      .subscribe();
-
-    return () => {
-      supabase.removeChannel(channel);
-    };
-  }, [queryClient]);
-
   function handleNotificationClick(notif) {
     setIsOpen(false);
     if (notif.reservation_id) {
       markRead.mutate(notif.id);
       navigate(`/reservations?highlight=${notif.reservation_id}`);
+    } else if (notif.complaint_id) {
+      markRead.mutate(notif.id);
+      navigate(`/complaints?highlight=${notif.complaint_id}`);
     } else {
       markRead.mutate(notif.id);
     }

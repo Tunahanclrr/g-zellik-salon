@@ -1,9 +1,10 @@
 import { useQuery } from '@tanstack/react-query';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { CalendarDays, Wallet, Users, Package, Clock, ArrowRight } from 'lucide-react';
 import { format, startOfDay, endOfDay } from 'date-fns';
 import { supabase } from '../lib/supabaseClient';
 import { useReservations } from '../hooks/useReservations';
+import { useNotifications, useMarkNotificationRead } from '../hooks/useNotifications';
 import { usePaymentSummary } from '../hooks/usePayments';
 import { useAllCustomerPackages } from '../hooks/usePackages';
 import { CardSkeleton, ListSkeleton } from '../components/ui/LoadingSkeleton';
@@ -12,6 +13,7 @@ import EmptyState from '../components/ui/EmptyState';
 import { formatTime, formatCurrency, formatDateTime } from '../utils/format';
 
 export default function Dashboard() {
+  const navigate = useNavigate();
   const today = new Date();
   const todayStart = startOfDay(today).toISOString();
   const todayEnd = endOfDay(today).toISOString();
@@ -22,7 +24,18 @@ export default function Dashboard() {
   });
 
   const { data: paymentSummary, isLoading: loadingPayments } = usePaymentSummary();
+  const { data: notifications = [] } = useNotifications(5);
   const { data: expiringPackages = [] } = useAllCustomerPackages({ expiringSoon: true });
+  const markRead = useMarkNotificationRead();
+
+  function handleNotificationClick(notif) {
+    if (!notif.is_read) {
+      markRead.mutate(notif.id);
+    }
+    if (notif.reservation_id) {
+      navigate(`/reservations?highlight=${notif.reservation_id}`);
+    }
+  }
 
   // Active customers count
   const { data: customerCount } = useQuery({
@@ -93,7 +106,7 @@ export default function Dashboard() {
         </div>
       )}
 
-      <div className="grid grid-cols-1 gap-6">
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Today's reservations */}
         <div className="bg-white rounded-xl shadow-sm">
           <div className="flex items-center justify-between px-6 py-4 border-b border-gray-200">
@@ -138,6 +151,38 @@ export default function Dashboard() {
           </div>
         </div>
 
+        {/* Recent notifications */}
+        <div className="bg-white rounded-xl shadow-sm">
+          <div className="flex items-center justify-between px-6 py-4 border-b border-gray-200">
+            <h2 className="font-semibold text-gray-900">Son Bildirimler</h2>
+            <span className="text-xs text-gray-500">{notifications.length} kayıt</span>
+          </div>
+          <div className="p-4">
+            {notifications.length === 0 ? (
+              <EmptyState message="Henüz bildirim yok." />
+            ) : (
+              <div className="space-y-2">
+                {notifications.slice(0, 5).map((notif) => (
+                  <button
+                    key={notif.id}
+                    onClick={() => handleNotificationClick(notif)}
+                    className={`w-full text-left p-3 rounded-lg transition-colors ${
+                      !notif.is_read ? 'bg-pink-50/50 hover:bg-pink-100/50' : 'bg-gray-50 hover:bg-gray-100'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between">
+                      <p className="text-sm font-medium text-gray-900">
+                        {notif.customer_name || 'Müşteri'}
+                      </p>
+                      <span className="text-xs text-gray-400">{formatDateTime(notif.created_at)}</span>
+                    </div>
+                    <p className="text-xs text-gray-600 mt-1">{notif.message}</p>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
       </div>
 
       {/* Expiring packages */}

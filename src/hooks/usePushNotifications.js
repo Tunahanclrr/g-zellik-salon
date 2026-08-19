@@ -29,6 +29,7 @@ export function usePushSubscription() {
         .from('push_subscriptions')
         .select('*')
         .eq('user_id', user.id)
+        .limit(1)
         .maybeSingle();
       if (error) throw error;
       return data;
@@ -46,7 +47,8 @@ export function usePushSubscription() {
 
     async function registerSW() {
       try {
-        const reg = await navigator.serviceWorker.register('/sw.js');
+        const reg = await navigator.serviceWorker.register('/sw.js?v=2', { updateViaCache: 'none' });
+        await reg.update();
         await navigator.serviceWorker.ready;
         if (!cancelled) setSwReady(true);
       } catch (err) {
@@ -94,6 +96,8 @@ export function usePushSubscription() {
       if (!VAPID_PUBLIC_KEY) {
         throw new Error('VAPID anahtarı tanımlı değil. Lütfen VITE_VAPID_PUBLIC_KEY değişkenini ayarlayıp sunucuyu yeniden başlatın.');
       }
+
+      const applicationServerKey = urlBase64ToUint8Array(VAPID_PUBLIC_KEY);
 
       // Request permission
       const perm = await Notification.requestPermission();
@@ -143,15 +147,29 @@ export function usePushSubscription() {
       // Create new subscription only if we don't have a valid one
       if (!pushSubscription) {
         try {
-          pushSubscription = await registration.pushManager.subscribe({
+          const subscribeOptions = {
             userVisibleOnly: true,
-            applicationServerKey: urlBase64ToUint8Array(VAPID_PUBLIC_KEY),
-          });
+            applicationServerKey,
+          };
+
+          try {
+            pushSubscription = await registration.pushManager.subscribe(subscribeOptions);
+          } catch (firstError) {
+            // Chromium occasionally aborts the first registration while its
+            // push service reconnects. Retrying once is safe because no
+            // subscription was created when subscribe() rejects.
+            if (firstError?.name !== 'AbortError' && firstError?.code !== 20) {
+              throw firstError;
+            }
+            await new Promise((resolve) => setTimeout(resolve, 1500));
+            pushSubscription = await registration.pushManager.subscribe(subscribeOptions);
+          }
         } catch (err) {
           console.error('Push subscription error details:', err);
-          // Common Chrome error codes
+          // Chrome's legacy code 20 is an AbortError: a stale browser push
+          // registration is normally the cause, not an invalid VAPID key.
           if (err.code === 20) {
-            throw new Error('Abonelik geçersiz. Lütfen sayfayı yenileyip tekrar deneyin.');
+            throw new Error(`Tarayıcının Push servisi abonelik isteğini iptal etti (${err.name}: ${err.message || 'bilinmeyen neden'}). İnternet/VPN ayarını kontrol edip Chrome veya Edge’i yeniden başlatın.`);
           }
           if (err.code === 21) {
             throw new Error('Abonelik oluşturulamadı. VAPID anahtarınızı kontrol edin.');
@@ -232,6 +250,45 @@ export function usePushSubscription() {
     },
   });
 
+  // Fully remove stale push state. This is intentionally separate from the
+  // normal toggle: it clears every worker registration, browser subscription,
+  // cache and this user's database records before the page reloads.
+  const reset = useMutation({
+    mutationFn: async () => {
+      if ('serviceWorker' in navigator) {
+        const registrations = await navigator.serviceWorker.getRegistrations();
+        await Promise.all(registrations.map(async (registration) => {
+          const browserSubscription = await registration.pushManager.getSubscription();
+          if (browserSubscription) {
+            try {
+              await browserSubscription.unsubscribe();
+            } catch (error) {
+              console.warn('Stale browser push subscription could not be removed:', error);
+            }
+          }
+          await registration.unregister();
+        }));
+      }
+
+      const { data: { user } } = await supabase.auth.getUser();
+      if (user) {
+        const { error } = await supabase
+          .from('push_subscriptions')
+          .delete()
+          .eq('user_id', user.id);
+        if (error) throw error;
+      }
+
+      if ('caches' in window) {
+        const cacheNames = await window.caches.keys();
+        await Promise.all(cacheNames.map((cacheName) => window.caches.delete(cacheName)));
+      }
+    },
+    onSuccess: () => {
+      queryClient.removeQueries({ queryKey: ['pushSubscription'] });
+    },
+  });
+
   return {
     isSupported,
     permission,
@@ -240,19 +297,28 @@ export function usePushSubscription() {
     loadingSubscription,
     subscribe: subscribe.mutateAsync,
     unsubscribe: unsubscribe.mutateAsync,
+    reset: reset.mutateAsync,
     isSubscribing: subscribe.isPending,
     isUnsubscribing: unsubscribe.isPending,
+    isResetting: reset.isPending,
   };
 }
 
 // Helper: Convert base64 string to Uint8Array (for VAPID key)
 function urlBase64ToUint8Array(base64String) {
-  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
-  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+  const normalized = base64String.trim();
+  if (!/^[A-Za-z0-9_-]+$/.test(normalized)) {
+    throw new Error('VAPID public key geçersiz karakter içeriyor. .env dosyasına yalnızca public key değerini yazın.');
+  }
+  const padding = '='.repeat((4 - (normalized.length % 4)) % 4);
+  const base64 = (normalized + padding).replace(/-/g, '+').replace(/_/g, '/');
   const rawData = window.atob(base64);
   const outputArray = new Uint8Array(rawData.length);
   for (let i = 0; i < rawData.length; ++i) {
     outputArray[i] = rawData.charCodeAt(i);
+  }
+  if (outputArray.length !== 65 || outputArray[0] !== 4) {
+    throw new Error('VAPID public key geçersiz. Edge Function’daki VAPID_PUBLIC_KEY ile .env içindeki VITE_VAPID_PUBLIC_KEY aynı anahtar olmalı.');
   }
   return outputArray;
 }

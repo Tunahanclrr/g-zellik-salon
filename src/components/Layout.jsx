@@ -8,6 +8,8 @@ import {
   Scissors,
   Package,
   CreditCard,
+  AlertTriangle,
+  Bell,
   Settings,
   LogOut,
   Menu,
@@ -15,6 +17,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { supabase } from '../lib/supabaseClient';
+import NotificationBell from './NotificationBell';
 import { useSalonSettings } from '../hooks/useSettings';
 
 const navItems = [
@@ -25,6 +28,8 @@ const navItems = [
   { to: '/services', label: 'Hizmetler', icon: Scissors },
   { to: '/packages', label: 'Paketler', icon: Package },
   { to: '/payments', label: 'Ödemeler', icon: CreditCard },
+  { to: '/complaints', label: 'Müşteri Şikayetleri', icon: AlertTriangle },
+  { to: '/notifications', label: 'Bildirimler', icon: Bell },
   { to: '/settings', label: 'Ayarlar', icon: Settings },
 ];
 
@@ -130,6 +135,7 @@ export default function Layout() {
                 {/* Page title will be set by each page */}
               </h2>
             </div>
+            <NotificationBell />
           </div>
         </header>
 
