@@ -5,7 +5,6 @@ import { useSalonSettings, useUpdateSalonSettings } from '../hooks/useSettings';
 import { Input, Button, Textarea } from '../components/ui/FormInputs';
 import { getErrorMessage } from '../utils/errors';
 import { supabase } from '../lib/supabaseClient';
-import PushNotificationSettings from '../components/PushNotificationSettings';
 
 const DAYS = [
   { value: 'monday', label: 'Pazartesi' },
@@ -196,8 +195,6 @@ export default function Settings() {
           </form>
         </div>
       </div>
-
-      <PushNotificationSettings />
 
     </div>
   );

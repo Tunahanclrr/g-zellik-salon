@@ -18,6 +18,8 @@ const COMPLAINT_SELECT = `
 export function useComplaints({ status, severity, category, search, dateFrom } = {}) {
   return useQuery({
     queryKey: ['complaints', { status, severity, category, search, dateFrom }],
+    refetchOnMount: 'always',
+    refetchInterval: 10000,
     queryFn: async () => {
       let query = supabase
         .from('complaints')
@@ -151,5 +153,20 @@ export function useRetellCall(callId) {
       return data;
     },
     enabled: !!callId,
+  });
+}
+
+export function useCreateComplaint() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (complaint) => {
+      const { data, error } = await supabase.from('complaints').insert(complaint).select().single();
+      if (error) throw error;
+      return data;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['complaints'] });
+      queryClient.invalidateQueries({ queryKey: ['complaintSummary'] });
+    },
   });
 }

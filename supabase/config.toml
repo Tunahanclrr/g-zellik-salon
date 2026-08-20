@@ -38,7 +38,10 @@ policy = "oneshot"
 inspector_port = 8083
 
 [functions.smooth-responder]
-verify_jwt = true
+verify_jwt = false
+
+[functions.create-complaint]
+verify_jwt = false
 
 [functions.rapid-function]
 verify_jwt = true

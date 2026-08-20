@@ -1,137 +1,128 @@
-// Supabase Edge Function: smooth-responder
-// Sends web push notifications to all subscribed users
-// Called by the database trigger via pg_net or directly
+// Retell custom function: create_complaint.
+// Records a complaint only; it never changes a reservation.
 
 import { createClient } from 'npm:@supabase/supabase-js@2';
-import webpush from 'npm:web-push@3.6.7';
+import { Retell } from 'npm:retell-sdk@4';
 
-// CORS headers
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-retell-signature',
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
 };
 
-// VAPID keys - set these in Supabase Edge Function secrets
-// Generate with: npx web-push generate-vapid-keys
-const VAPID_PUBLIC_KEY = Deno.env.get('VAPID_PUBLIC_KEY') || '';
-const VAPID_PRIVATE_KEY = Deno.env.get('VAPID_PRIVATE_KEY') || '';
-const VAPID_SUBJECT = Deno.env.get('VAPID_SUBJECT') || 'mailto:admin@example.com';
+const retellApiKey = Deno.env.get('RETELL_API_KEY');
 
-// Supabase client with service role
-const supabaseUrl = Deno.env.get('SUPABASE_URL') || '';
-const supabaseServiceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '';
+function json(body: Record<string, unknown>, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+  });
+}
+
+function normalizePhone(value: unknown) {
+  const digits = String(value ?? '').replace(/\D/g, '');
+  if (digits.length === 12 && digits.startsWith('90')) return digits.slice(2);
+  if (digits.length === 11 && digits.startsWith('0')) return digits.slice(1);
+  return digits;
+}
+
+function getParams(body: Record<string, unknown>) {
+  const candidate = body.args ?? body.parameters ?? body.arguments ?? body;
+  if (typeof candidate === 'string') {
+    try { return JSON.parse(candidate); } catch { return {}; }
+  }
+  return candidate && typeof candidate === 'object' ? candidate as Record<string, unknown> : {};
+}
+
+function normalizeCategory(value: unknown) {
+  const category = String(value ?? '').trim().toLocaleLowerCase('tr-TR');
+  const aliases: Record<string, string> = {
+    hizmet: 'hizmet_kalitesi',
+    hizmet_kalitesi: 'hizmet_kalitesi',
+    personel: 'personel',
+    randevu: 'randevu',
+    ucret: 'fiyat',
+    fiyat: 'fiyat',
+    hijyen: 'hijyen',
+    urun: 'urun',
+    genel: 'diger',
+    diger: 'diger',
+  };
+  return aliases[category] ?? 'diger';
+}
 
 Deno.serve(async (req) => {
-  // Handle CORS preflight
-  if (req.method === 'OPTIONS') {
-    return new Response('ok', { headers: corsHeaders });
-  }
+  if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
+  if (req.method !== 'POST') return json({ success: false, message: 'Sadece POST desteklenir.' }, 405);
 
-  // Only allow POST
-  if (req.method !== 'POST') {
-    return new Response(JSON.stringify({ error: 'Method not allowed' }), {
-      status: 405,
-      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-    });
+  const rawBody = await req.text();
+  if (retellApiKey) {
+    const signature = req.headers.get('x-retell-signature');
+    if (!signature || !Retell.verify(rawBody, retellApiKey, signature)) {
+      return json({ success: false, message: 'Geçersiz Retell imzası.' }, 401);
+    }
   }
 
   try {
-    // Parse request body
-    const body = await req.json();
-    const { title, body: messageBody, url, notificationId } = body;
+    const params = getParams(JSON.parse(rawBody));
+    const phone = String(params.phone ?? params.phone_number ?? params.customer_phone ?? '');
+    const complaint = String(params.complaint ?? params.description ?? params.message ?? params.complaint_text ?? '').trim();
+    const category = normalizeCategory(params.category ?? 'randevu');
+    const severity = String(params.severity ?? 'medium');
+    const callId = String(params.call_id ?? params.retell_call_id ?? '').trim() || null;
 
-    if (!title || !messageBody) {
-      return new Response(JSON.stringify({ error: 'title and body are required' }), {
-        status: 400,
-        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-      });
+    if (normalizePhone(phone).length < 10 || !complaint) {
+      return json({ success: false, message: 'Şikâyet kaydı için phone ve complaint zorunludur.' }, 400);
     }
 
-    // Validate VAPID keys are configured
-    if (!VAPID_PUBLIC_KEY || !VAPID_PRIVATE_KEY) {
-      console.error('VAPID keys not configured. Set VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY secrets.');
-      return new Response(JSON.stringify({ error: 'VAPID keys not configured' }), {
-        status: 500,
-        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-      });
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+    const { data: customer } = await supabase
+      .from('customers')
+      .select('id')
+      .eq('phone_normalized', normalizePhone(phone))
+      .maybeSingle();
+    if (!customer) return json({ success: false, message: 'Bu telefon numarasıyla kayıtlı müşteri bulunamadı.' }, 404);
+
+    const reservationId = String(params.reservation_id ?? '').trim() || null;
+    let staffId = String(params.staff_id ?? '').trim() || null;
+    const serviceId = String(params.service_id ?? '').trim() || null;
+    if (reservationId) {
+      const { data: reservation } = await supabase
+        .from('reservations')
+        .select('staff_id')
+        .eq('id', reservationId)
+        .eq('customer_id', customer.id)
+        .maybeSingle();
+      if (!reservation) return json({ success: false, message: 'Randevu bulunamadı.' }, 404);
+      staffId ||= reservation.staff_id;
     }
 
-    // Configure web-push
-    webpush.setVapidDetails(VAPID_SUBJECT, VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY);
-
-    // Create Supabase client
-    const supabase = createClient(supabaseUrl, supabaseServiceKey);
-
-    // Get all push subscriptions
-    const { data: subscriptions, error: subError } = await supabase
-      .from('push_subscriptions')
-      .select('*');
-
-    if (subError) {
-      console.error('Error fetching subscriptions:', subError);
-      return new Response(JSON.stringify({ error: 'Failed to fetch subscriptions' }), {
-        status: 500,
-        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-      });
-    }
-
-    if (!subscriptions || subscriptions.length === 0) {
-      return new Response(JSON.stringify({ sent: 0, message: 'No subscriptions found' }), {
-        status: 200,
-        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-      });
-    }
-
-    // Build notification payload
-    const payload = JSON.stringify({
-      title,
-      body: messageBody,
-      url: url || '/',
-      notificationId: notificationId || null,
-    });
-
-    // Send push to all subscriptions
-    const results = await Promise.allSettled(
-      subscriptions.map(async (sub) => {
-        const pushSubscription = {
-          endpoint: sub.endpoint,
-          keys: {
-            p256dh: sub.p256dh,
-            auth: sub.auth,
-          },
-        };
-
-        try {
-          await webpush.sendNotification(pushSubscription, payload);
-          return { endpoint: sub.endpoint, status: 'sent' };
-        } catch (err) {
-          // If subscription is invalid/expired, delete it
-          if (err.statusCode === 404 || err.statusCode === 410) {
-            await supabase.from('push_subscriptions').delete().eq('id', sub.id);
-            return { endpoint: sub.endpoint, status: 'deleted' };
-          }
-          return { endpoint: sub.endpoint, status: 'failed', error: err.message };
-        }
+    const { data: saved, error } = await supabase
+      .from('complaints')
+      .insert({
+        customer_id: customer.id,
+        staff_id: staffId,
+        service_id: serviceId,
+        complaint,
+        category,
+        severity,
+        status: 'pending',
+        retell_call_id: callId,
       })
-    );
+      .select('id, created_at')
+      .single();
+    if (error) throw error;
 
-    const sent = results.filter((r) => r.status === 'fulfilled' && r.value.status === 'sent').length;
-    const deleted = results.filter((r) => r.status === 'fulfilled' && r.value.status === 'deleted').length;
-    const failed = results.filter((r) => r.status === 'rejected' || (r.status === 'fulfilled' && r.value.status === 'failed')).length;
-
-    return new Response(
-      JSON.stringify({ sent, deleted, failed, total: subscriptions.length }),
-      {
-        status: 200,
-        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-      }
-    );
-  } catch (error) {
-    console.error('Error sending push notification:', error);
-    return new Response(JSON.stringify({ error: error.message }), {
-      status: 500,
-      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+    return json({
+      success: true,
+      complaint_id: saved.id,
+      message: 'Şikâyet kaydı oluşturuldu. Randevu iptal edilmedi.',
     });
+  } catch (error) {
+    console.error('smooth-responder complaint creation failed:', error);
+    return json({ success: false, message: 'Şikâyet kaydı oluşturulamadı.' }, 500);
   }
 });

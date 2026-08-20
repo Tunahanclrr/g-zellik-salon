@@ -1,8 +1,9 @@
 import { useState, useEffect } from 'react';
 import toast from 'react-hot-toast';
-import { AlertTriangle, Search, Eye } from 'lucide-react';
+import { AlertTriangle, Search, Eye, RefreshCw, Plus } from 'lucide-react';
 import { useComplaints, useComplaintSummary, useComplaintsRealtime } from '../hooks/useComplaints';
 import ComplaintDetailModal from '../components/ComplaintDetailModal';
+import CreateComplaintModal from '../components/CreateComplaintModal';
 import { TableSkeleton, CardSkeleton } from '../components/ui/LoadingSkeleton';
 import EmptyState from '../components/ui/EmptyState';
 import { Button } from '../components/ui/FormInputs';
@@ -27,9 +28,10 @@ export default function Complaints() {
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [selectedComplaint, setSelectedComplaint] = useState(null);
   const [modalOpen, setModalOpen] = useState(false);
+  const [createModalOpen, setCreateModalOpen] = useState(false);
   const [error, setError] = useState(null);
 
-  const { data: complaints = [], isLoading, error: queryError } = useComplaints({
+  const { data: complaints = [], isLoading, isFetching, error: queryError, refetch } = useComplaints({
     status: statusFilter || undefined,
     severity: severityFilter || undefined,
     category: categoryFilter || undefined,
@@ -62,6 +64,15 @@ export default function Complaints() {
     setModalOpen(true);
   }
 
+  function clearFilters() {
+    setStatusFilter('');
+    setSeverityFilter('');
+    setCategoryFilter('');
+    setDateFilter('');
+    setSearch('');
+    setDebouncedSearch('');
+  }
+
   const summaryCards = [
     { label: 'Toplam Şikayet', value: summary.total || 0, color: 'text-gray-900' },
     { label: 'Bekleyen', value: summary.pending || 0, color: 'text-amber-600' },
@@ -71,6 +82,12 @@ export default function Complaints() {
 
   return (
     <div className="space-y-6">
+      <div className="flex justify-end">
+        <Button onClick={() => setCreateModalOpen(true)}>
+          <Plus className="w-4 h-4" />
+          Manuel Şikâyet Ekle
+        </Button>
+      </div>
       <div>
         <h1 className="text-2xl font-bold text-gray-900">Müşteri Şikayetleri</h1>
         <p className="text-sm text-gray-500 mt-1">{complaints.length} şikayet</p>
@@ -97,7 +114,7 @@ export default function Complaints() {
       )}
 
       <div className="bg-white rounded-xl p-4 shadow-sm">
-        <div className="flex flex-wrap gap-3">
+        <div className="flex flex-wrap gap-3 items-center">
           <div className="flex-1 min-w-[220px] relative">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
             <input
@@ -145,6 +162,13 @@ export default function Complaints() {
             onChange={(e) => setDateFilter(e.target.value)}
             className="px-3 py-2 border rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-pink-500 focus:border-transparent transition-colors border-gray-300 w-40"
           />
+          <button type="button" onClick={clearFilters} className="px-3 py-2 text-sm font-medium text-gray-600 hover:bg-gray-100 rounded-lg transition-colors">
+            Tümünü Göster
+          </button>
+          <button type="button" onClick={() => refetch()} disabled={isFetching} className="inline-flex items-center gap-1.5 px-3 py-2 text-sm font-medium text-pink-700 hover:bg-pink-50 rounded-lg transition-colors disabled:opacity-50">
+            <RefreshCw className={`w-4 h-4 ${isFetching ? 'animate-spin' : ''}`} />
+            Yenile
+          </button>
         </div>
       </div>
 
@@ -222,6 +246,7 @@ export default function Complaints() {
         isOpen={modalOpen}
         onClose={() => setModalOpen(false)}
       />
+      <CreateComplaintModal isOpen={createModalOpen} onClose={() => setCreateModalOpen(false)} />
     </div>
   );
 }

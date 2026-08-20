@@ -54,7 +54,7 @@ export function usePushSubscription() {
 
     async function registerSW() {
       try {
-        const reg = await navigator.serviceWorker.register('/sw.js?v=2', { updateViaCache: 'none' });
+        const reg = await navigator.serviceWorker.register('/sw.js?v=3', { updateViaCache: 'none' });
         await reg.update();
         await navigator.serviceWorker.ready;
         if (!cancelled) setSwReady(true);
@@ -116,7 +116,9 @@ export function usePushSubscription() {
       // Get service worker registration
       const registration = await navigator.serviceWorker.ready;
 
-      // Check for any existing browser subscription
+      // Check for any existing browser subscription. A subscription is tied to
+      // the VAPID public key that created it, so it cannot be reused after a
+      // key rotation.
       let pushSubscription = await registration.pushManager.getSubscription();
 
       // IMPORTANT FIX: Don't blindly unsubscribe existing subscriptions.
@@ -130,12 +132,13 @@ export function usePushSubscription() {
           const p256dh = pushSubscription.getKey('p256dh');
           const auth = pushSubscription.getKey('auth');
 
-          if (p256dh && auth) {
-            // Existing subscription is valid - reuse it
+          if (p256dh && auth && subscriptionUsesKey(pushSubscription, applicationServerKey)) {
+            // Existing subscription is valid and belongs to the active VAPID key.
             console.log('Reusing existing push subscription');
           } else {
-            // Invalid subscription - unsubscribe and create fresh
-            console.warn('Existing subscription is invalid, removing...');
+            // An old VAPID key or an incomplete subscription cannot receive
+            // notifications signed with the current key pair.
+            console.warn('Existing push subscription is stale, removing...');
             await pushSubscription.unsubscribe();
             pushSubscription = null;
           }
@@ -154,29 +157,13 @@ export function usePushSubscription() {
       // Create new subscription only if we don't have a valid one
       if (!pushSubscription) {
         try {
-          const subscribeOptions = {
-            userVisibleOnly: true,
-            applicationServerKey,
-          };
-
-          try {
-            pushSubscription = await registration.pushManager.subscribe(subscribeOptions);
-          } catch (firstError) {
-            // Chromium occasionally aborts the first registration while its
-            // push service reconnects. Retrying once is safe because no
-            // subscription was created when subscribe() rejects.
-            if (firstError?.name !== 'AbortError' && firstError?.code !== 20) {
-              throw firstError;
-            }
-            await new Promise((resolve) => setTimeout(resolve, 1500));
-            pushSubscription = await registration.pushManager.subscribe(subscribeOptions);
-          }
+          pushSubscription = await createPushSubscription(registration, applicationServerKey);
         } catch (err) {
           console.error('Push subscription error details:', err);
-          // Chrome's legacy code 20 is an AbortError: a stale browser push
-          // registration is normally the cause, not an invalid VAPID key.
-          if (err.code === 20) {
-            throw new Error(`Tarayıcının Push servisi abonelik isteğini iptal etti (${err.name}: ${err.message || 'bilinmeyen neden'}). İnternet/VPN ayarını kontrol edip Chrome veya Edge’i yeniden başlatın.`);
+          // A second AbortError after the stale local state has been cleared
+          // means Chromium cannot reach its operating-system push service.
+          if (err.name === 'AbortError' || err.code === 20) {
+            throw new Error('Tarayıcıdaki eski push kaydı temizlenip yeniden denendi; ancak bilgisayarın push servisi hâlâ bağlantıyı reddediyor. Chrome/Edge güncel olmalı, Windows tarih-saat otomatik olmalı ve güvenlik duvarı veya VPN Google/Microsoft push servislerini engellememeli. Tarayıcıyı tamamen kapatıp açtıktan sonra tekrar deneyin.');
           }
           if (err.code === 21) {
             throw new Error('Abonelik oluşturulamadı. VAPID anahtarınızı kontrol edin.');
@@ -328,6 +315,45 @@ function urlBase64ToUint8Array(base64String) {
     throw new Error('VAPID public key geçersiz. Edge Function’daki VAPID_PUBLIC_KEY ile .env içindeki VITE_VAPID_PUBLIC_KEY aynı anahtar olmalı.');
   }
   return outputArray;
+}
+
+function subscriptionUsesKey(subscription, expectedKey) {
+  const existingKey = subscription.options?.applicationServerKey;
+  if (!existingKey) return false;
+
+  const existing = new Uint8Array(existingKey);
+  return existing.length === expectedKey.length && existing.every((byte, index) => byte === expectedKey[index]);
+}
+
+async function createPushSubscription(registration, applicationServerKey) {
+  const subscribeOptions = {
+    userVisibleOnly: true,
+    applicationServerKey,
+  };
+
+  try {
+    return await registration.pushManager.subscribe(subscribeOptions);
+  } catch (firstError) {
+    if (firstError?.name !== 'AbortError' && firstError?.code !== 20) {
+      throw firstError;
+    }
+
+    // Chromium can keep a partially-created push registration after an
+    // AbortError. Remove it, refresh the worker, then make one clean retry.
+    const partialSubscription = await registration.pushManager.getSubscription();
+    if (partialSubscription) {
+      try {
+        await partialSubscription.unsubscribe();
+      } catch (error) {
+        console.warn('Partial push subscription could not be removed:', error);
+      }
+    }
+
+    await registration.update();
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+    const refreshedRegistration = await navigator.serviceWorker.ready;
+    return refreshedRegistration.pushManager.subscribe(subscribeOptions);
+  }
 }
 
 // Helper: Convert ArrayBuffer to base64 string
